@@ -1,0 +1,54 @@
+name: Build StretchRes
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Unzip source (or use loose source files)
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path . -Filter *.zip -File | Select-Object -First 1
+          if ($zip) {
+            Write-Host "Unzipping $($zip.Name)"
+            Expand-Archive -Path $zip.FullName -DestinationPath _src -Force
+            $proj = Get-ChildItem _src -Recurse -Filter StretchRes.csproj | Select-Object -First 1
+          } else {
+            $proj = Get-ChildItem . -Recurse -Filter StretchRes.csproj | Select-Object -First 1
+          }
+          if (-not $proj) { throw "StretchRes.csproj not found" }
+          "PROJ=$($proj.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Compile (ARM64 for Adreno + x64)
+        shell: pwsh
+        run: |
+          foreach ($rid in "win-arm64","win-x64") {
+            dotnet publish $env:PROJ -c Release -r $rid --self-contained true `
+              -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "out/$rid"
+            Copy-Item "out/$rid/StretchRes.exe" "StretchRes-$rid.exe"
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StretchRes
+          path: StretchRes-*.exe
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: StretchRes build ${{ github.run_number }}
+          files: StretchRes-*.exe
