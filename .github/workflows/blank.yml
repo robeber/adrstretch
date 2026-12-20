@@ -32,13 +32,20 @@ jobs:
           if (-not $proj) { throw "StretchRes.csproj not found" }
           "PROJ=$($proj.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Compile (ARM64 for Adreno + x64)
+      - name: Compile (small + standalone, ARM64 and x64)
         shell: pwsh
         run: |
           foreach ($rid in "win-arm64","win-x64") {
+            # Small: needs the .NET 8 Desktop Runtime installed (~200 KB exe)
+            dotnet publish $env:PROJ -c Release -r $rid --self-contained false `
+              -p:PublishSingleFile=true -o "out/small-$rid"
+            Copy-Item "out/small-$rid/StretchRes.exe" "StretchRes-small-$rid.exe"
+
+            # Standalone: runtime bundled and compressed, runs anywhere
             dotnet publish $env:PROJ -c Release -r $rid --self-contained true `
-              -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "out/$rid"
-            Copy-Item "out/$rid/StretchRes.exe" "StretchRes-$rid.exe"
+              -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+              -p:EnableCompressionInSingleFile=true -o "out/full-$rid"
+            Copy-Item "out/full-$rid/StretchRes.exe" "StretchRes-standalone-$rid.exe"
           }
 
       - uses: actions/upload-artifact@v4
