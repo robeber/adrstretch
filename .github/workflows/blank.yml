@@ -1,4 +1,4 @@
-name: Build StretchRes
+name: Build StretchRes (Rust)
 
 on:
   push:
@@ -14,39 +14,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 8.0.x
-
       - name: Unzip source (or use loose source files)
         shell: pwsh
         run: |
-          $zip = Get-ChildItem -Path . -Filter *.zip -File | Select-Object -First 1
-          if ($zip) {
+          New-Item -ItemType Directory -Force -Path _src | Out-Null
+          foreach ($zip in Get-ChildItem -Path . -Filter *.zip -File) {
             Write-Host "Unzipping $($zip.Name)"
-            Expand-Archive -Path $zip.FullName -DestinationPath _src -Force
-            $proj = Get-ChildItem _src -Recurse -Filter StretchRes.csproj | Select-Object -First 1
-          } else {
-            $proj = Get-ChildItem . -Recurse -Filter StretchRes.csproj | Select-Object -First 1
+            Expand-Archive -Path $zip.FullName -DestinationPath "_src/$($zip.BaseName)" -Force
           }
-          if (-not $proj) { throw "StretchRes.csproj not found" }
-          "PROJ=$($proj.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $toml = Get-ChildItem _src -Recurse -Filter Cargo.toml | Select-Object -First 1
+          if (-not $toml) { $toml = Get-ChildItem . -Recurse -Filter Cargo.toml | Where-Object { $_.FullName -notmatch '\\_src\\|\\target\\' } | Select-Object -First 1 }
+          if (-not $toml) { throw "Cargo.toml not found" }
+          "PROJ_DIR=$($toml.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Compile (small + standalone, ARM64 and x64)
+      - name: Install Rust targets
         shell: pwsh
         run: |
-          foreach ($rid in "win-arm64","win-x64") {
-            # Small: needs the .NET 8 Desktop Runtime installed (~200 KB exe)
-            dotnet publish $env:PROJ -c Release -r $rid --self-contained false `
-              -p:PublishSingleFile=true -o "out/small-$rid"
-            Copy-Item "out/small-$rid/StretchRes.exe" "StretchRes-small-$rid.exe"
+          rustup update stable
+          rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
 
-            # Standalone: runtime bundled and compressed, runs anywhere
-            dotnet publish $env:PROJ -c Release -r $rid --self-contained true `
-              -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-              -p:EnableCompressionInSingleFile=true -o "out/full-$rid"
-            Copy-Item "out/full-$rid/StretchRes.exe" "StretchRes-standalone-$rid.exe"
-          }
+      - name: Compile (x64 + ARM64)
+        shell: pwsh
+        run: |
+          $root = (Get-Location).Path
+          Set-Location $env:PROJ_DIR
+          cargo build --release --target x86_64-pc-windows-msvc
+          cargo build --release --target aarch64-pc-windows-msvc
+          Copy-Item "target/x86_64-pc-windows-msvc/release/stretchres.exe" "$root/StretchRes-x64.exe"
+          Copy-Item "target/aarch64-pc-windows-msvc/release/stretchres.exe" "$root/StretchRes-arm64.exe"
+          Get-ChildItem "$root/StretchRes-*.exe" | Select-Object Name, Length
 
       - uses: actions/upload-artifact@v4
         with:
